@@ -156,7 +156,8 @@ orchestration protocol, and hard rules follow below.
   3. Log it: `OVERRUN <agent>: predicted N turns, cause …, action …`.
   Report predicted vs. actual for every overrun in your final result.
 - **Model fallback on a provider block.** lange, gerald, sohne and breguet run
-  on `anthropic/claude-opus-4-8`. Fall back ONLY when the spawn itself
+  on `github-copilot/kimi-k3` (temporary repin while the opus endpoints misbehave).
+  Fall back ONLY when the spawn itself
   failed or aborted (no result returned) and its error text names a content
   filter, policy block, refusal, `403`/forbidden — never re-dispatch a hop that
   returned a verdict or deliverable, whatever its text says (reviews

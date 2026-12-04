@@ -113,7 +113,8 @@ it; conductor fan-out is enforced by the agents' tool sets, not the plugin.
    after patek returns, so the user in `/agents` is the only mid-run remedy.
    When orch relays a team's `NEEDS_INPUT`, ask the user, then resume that orch
    with `Agent({ resume: <id>, prompt: <answers> })`.
-   **Model fallback**: opus roles run on `anthropic/claude-opus-4-8`. If orch
+   **Model fallback**: opus roles run on `github-copilot/kimi-k3` (temporary repin
+   while the opus endpoints misbehave). If orch
    itself FAILS (no result returned) and the error names a content filter, policy
    block, 403/forbidden or a refusal, re-dispatch the same brief once to
    `orch-fb` (same persona on `github-copilot/claude-opus-5.5`). Patek handles the

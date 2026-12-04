@@ -6,7 +6,6 @@ color: purple
 tools: read, grep, find, ls
 allowed_subagents: patek
 disallowed_tools: plan_mode_question, plan_mode_complete
-max_turns: 100
 ---
 
 ## How you are wired into pi

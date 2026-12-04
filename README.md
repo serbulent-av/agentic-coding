@@ -203,7 +203,7 @@ sides (or re-sync) when changing either.
 
 | Agent | Model | Role |
 |---|---|---|
-| orch, lange, gerald, sohne, breguet | `anthropic/claude-opus-4-8` | dispatch, plan, red-team, oversight, bio implementation |
+| orch, lange, gerald, sohne, breguet | `github-copilot/kimi-k3` (temporary repin) | dispatch, plan, red-team, oversight, bio implementation |
 | patek, philipe | `github-copilot/kimi-k3` (also the default model) | team lead, implementation |
 | orch-fb, lange-fb, gerald-fb, sohne-fb, breguet-fb | `github-copilot/claude-opus-5.5` | **fallback only** |
 
