@@ -24,7 +24,7 @@ export const meta = {
   ],
 };
 
-// Every pipeline choice (tier, retries, fallbacks, carried findings…) is logged
+// Every pipeline choice (tier, retries, carried findings…) is logged
 // AND returned in `decisions`, so nothing is decided silently.
 const decisions = [];
 function note(msg) { decisions.push(msg); log(msg); }
@@ -106,32 +106,17 @@ const verify = typeof args.verify === 'string' && args.verify.trim() !== '' ? ar
 const fileList = files.join(', ');
 
 
-// --- Model fallback on provider blocks ---
-// Opus roles run on github-copilot/claude-opus-5.5. If a provider policy /
-// content block makes a call FAIL (agent() returns null), re-run it once on its
-// `<role>-fb` twin (same persona on anthropic/claude-opus-4-8). A spawn-level
-// `model` option cannot do this: the agent file's model outranks it. Only
-// failed calls are checked — a returned verdict is never second-guessed.
-const FALLBACK_ROLES = ['lange', 'gerald', 'sohne', 'breguet'];
-const BLOCK_RE = /content.?(filter|management|policy)|usage policy|\bpolicy\b.*(violat|block|filter)|violative|refus|forbidden|\b403\b/i;
-const usedFallbacks = [];
 // base label → label of the child that actually completed. `resume` of a
 // label that never completed is fatal, so resumes always target doneLabel[base].
+// No model fallback: a failed spawn is reported BLOCKED, never re-run on
+// another model.
 const doneLabel = {};
 const errorOf = label => (typeof agentError === 'function' ? agentError(label) : null) || null;
 async function agentFb(prompt, opts, base) {
   base = base || opts.label;
   const r = await call(prompt, opts);
-  if (r !== null) { doneLabel[base] = opts.label; return r; }
-  if (!FALLBACK_ROLES.includes(opts.agentType)) return r;
-  const why = errorOf(opts.label);
-  if (!why || !BLOCK_RE.test(why)) return r;
-  const fbLabel = opts.label + '-fb';
-  note('FALLBACK ' + opts.agentType + ' → ' + opts.agentType + '-fb (' + why.slice(0, 120) + ')');
-  const r2 = await call(prompt, Object.assign({}, opts, { label: fbLabel, agentType: opts.agentType + '-fb' }));
-  usedFallbacks.push({ role: opts.agentType, label: opts.label, error: why.slice(0, 300), succeeded: r2 !== null });
-  if (r2 !== null) doneLabel[base] = fbLabel;
-  return r2;
+  if (r !== null) doneLabel[base] = opts.label;
+  return r;
 }
 let tier = args.bio ? 'high' : (['lite', 'standard', 'high'].includes(args.tier) ? args.tier : 'standard');
 note('Tier: ' + tier);
@@ -156,7 +141,7 @@ function finish(status, extra) {
   note('Pipeline finished: ' + status);
   return Object.assign({
     status, files, tier, planSummary, reviews: {}, rounds: 0, openFindings: [],
-    deferredFindings: deferred, fallbacks: usedFallbacks, gateOk: false, decisions, agentDecisions,
+    deferredFindings: deferred, gateOk: false, decisions, agentDecisions,
     planGate: tier === 'high' ? 'APPROVED' : 'SKIPPED (' + tier + ')', planGateRound: approvedGateRound,
   }, extra);
 }

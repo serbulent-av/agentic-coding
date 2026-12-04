@@ -44,7 +44,7 @@ implementation to `breguet` and gives gerald a scientific-scrutiny lens at the
 plan gate) instead of ad-hoc dispatch. Fall back to dispatching ONE `orch` per the policy below when
 the workflow is unavailable or unsuitable.
 Workflow limits differ from the orch path: `agent()` takes no turn limit, so
-every child runs under `defaultMaxTurns: 60`, and the worst case is ~30+ serial
+every child runs under `defaultMaxTurns: 200`, and the worst case is ~30+ serial
 spawns. Expect LITE ≈ 5 min, STANDARD ≈ 10 min, HIGH ≈
 18 min; it notifies on completion — check `/agents` → Workflows if it runs past
 that, and tell the user. Its result carries `decisions` (pipeline choices) and
@@ -99,7 +99,7 @@ it; conductor fan-out is enforced by the agents' tool sets, not the plugin.
    a child) idle > 300 s — probably a hung tool: tell the user to stop it in
    `/agents` now (a steer to orch will not reach it), then re-arm with
    `--from-now` (a pending tool with its own `timeout`, e.g. an MD run, is allowed that long + 60 s); 4 = the root errored/aborted (read its result,
-   apply Model fallback below if it was a provider block); 3 = deadline
+   report the error to the user — no model fallback); 3 = deadline
    exceeded: read the snapshot (which agent is running, its idle time, last tool,
    last text, model), diagnose the cause (stuck loop, failing check, slow model,
    scope creep, waiting on a hung tool), then intervene — `steer_subagent` orch
@@ -113,15 +113,15 @@ it; conductor fan-out is enforced by the agents' tool sets, not the plugin.
    after patek returns, so the user in `/agents` is the only mid-run remedy.
    When orch relays a team's `NEEDS_INPUT`, ask the user, then resume that orch
    with `Agent({ resume: <id>, prompt: <answers> })`.
-   **Model fallback**: opus roles run on `github-copilot/kimi-k3` (temporary repin
-   while the opus endpoints misbehave). If orch
-   itself FAILS (no result returned) and the error names a content filter, policy
-   block, 403/forbidden or a refusal, re-dispatch the same brief once to
-   `orch-fb` (same persona on `github-copilot/claude-opus-5.5`). Patek handles the
-   same fallback for lange/gerald/sohne/breguet via their `-fb` twins. A spawn's
-   `model:` param cannot do this — the agent file's model wins. After editing any
-   primary agent file, regenerate the twins:
-   `python3 ~/.pi/agent/agentic-coding/bin/make-fallback-agents.py`.
+   **No turn cutting, no model fallback.** Turn limits are NOT used to bound
+   work (`defaultMaxTurns: 200` is only a runaway safety net). The watchdog
+   above is the limiter: on exit 3/5, intervene by ASKING — steer orch (or
+   tell the user) "how much more time/turns do you need, and for what?" —
+   then re-arm the watchdog with that estimate. If orch itself FAILS (no
+   result returned), report the error to the user and decide together; do not
+   re-dispatch on another model. Models: orch and gerald on
+   `anthropic/claude-opus-4-8`; patek, lange, philipe, sohne, breguet on
+   `github-copilot/kimi-k3`.
 5. **Close out — trust but verify**: inspect the real result (`git diff`/`git status`
    when in a repo, run the tests) before reporting. Report per team (as surfaced by
    orch): status, files changed, review verdicts (Sohne/Gerald LGTM or BLOCKED),
@@ -132,7 +132,7 @@ it; conductor fan-out is enforced by the agents' tool sets, not the plugin.
 ## Decision transparency (applies to every agent and to the dispatcher)
 
 Nothing is decided silently. Every choice not dictated by the user — tier,
-skipped or added steps, retries, fallbacks, deferred findings, narrowed scope,
+skipped or added steps, retries, failures, deferred findings, narrowed scope,
 assumptions, and any filtering, truncation or summarizing of output — is
 stated in that agent's `DECISIONS:` list with its source (`brief`,
 `memory <id>`, `earlier run/conversation`, `own judgment`). Context carried over
@@ -146,7 +146,7 @@ checks and findings are never omitted from a report.
 A change to an agent, `AGENTS.md`, the workflow, `bin/` scripts or
 `subagents.json` is not done until every document describing it agrees:
 `~/.pi/agent/AGENTS.md`, the affected `agents/*.md` (then regenerate the
-`-fb` twins), `~/agentic-coding/README.md` (pipeline, models, tiers, scripts),
+`~/agentic-coding/README.md` (pipeline, models, tiers, scripts),
 `~/agentic-coding/pi/` copies, and `~/pi-config/README.md`; then commit and push
 both repos. Grep the docs for the old wording before declaring done, and list
 every doc updated in the report.
