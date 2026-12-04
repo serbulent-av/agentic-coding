@@ -82,6 +82,14 @@ it; conductor fan-out is enforced by the agents' tool sets, not the plugin.
    with a short extension if it is clearly progressing. Never extend silently.
    When orch relays a team's `NEEDS_INPUT`, ask the user, then resume that orch
    with `Agent({ resume: <id>, prompt: <answers> })`.
+   **Model fallback**: opus roles run on `github-copilot/claude-opus-5.5`. If orch
+   itself fails because the provider blocked it (content filter, policy,
+   safety/security check, 403, refusal), re-dispatch the same brief once to
+   `orch-fb` (same persona on `anthropic/claude-opus-4-8`). Patek handles the
+   same fallback for lange/gerald/sohne/breguet via their `-fb` twins. A spawn's
+   `model:` param cannot do this — the agent file's model wins. After editing any
+   primary agent file, regenerate the twins:
+   `python3 ~/.pi/agent/agentic-coding/bin/make-fallback-agents.py`.
 5. **Close out — trust but verify**: inspect the real result (`git diff`/`git status`
    when in a repo, run the tests) before reporting. Report per team (as surfaced by
    orch): status, files changed, review verdicts (Sohne/Gerald LGTM or BLOCKED),

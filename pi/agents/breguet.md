@@ -1,7 +1,7 @@
 ---
 name: breguet
 description: Implementation agent for biophysics/MD/FEP work (builds simulation, free-energy, and structural-biology code; the only role that edits code for those tasks)
-model: github-copilot/claude-opus-4.8
+model: github-copilot/claude-opus-5.5
 color: pink
 disallowed_tools: plan_mode_question, plan_mode_complete
 ---

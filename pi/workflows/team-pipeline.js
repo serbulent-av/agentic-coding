@@ -62,6 +62,26 @@ if (!Array.isArray(files) || files.length === 0 || !files.every(f => typeof f ==
 }
 const verify = typeof args.verify === 'string' && args.verify.trim() !== '' ? args.verify : null;
 const fileList = files.join(', ');
+
+// --- Model fallback on provider blocks ---
+// Opus roles run on github-copilot/claude-opus-5.5. If a provider policy /
+// security check blocks one, re-run the same call once on its `<role>-fb` twin
+// (same persona on anthropic/claude-opus-4-8). A spawn-level `model` option
+// cannot do this: the agent file's model outranks it.
+const FALLBACK_ROLES = ['lange', 'gerald', 'sohne', 'breguet'];
+const BLOCK_RE = /content.?(filter|management)|\bpolicy\b|safety|security check|forbidden|\b403\b/i;
+const usedFallbacks = [];
+async function agentFb(prompt, opts) {
+  const r = await agent(prompt, opts);
+  if (r !== null || !FALLBACK_ROLES.includes(opts.agentType)) return r;
+  const why = typeof agentError === 'function' ? agentError(opts.label) : null;
+  if (!why || !BLOCK_RE.test(why)) return r;
+  log('FALLBACK ' + opts.agentType + ' → ' + opts.agentType + '-fb (' + why.slice(0, 120) + ')');
+  usedFallbacks.push({ role: opts.agentType, label: opts.label, error: why.slice(0, 300) });
+  return agent(prompt, Object.assign({}, opts, { label: opts.label + '-fb', agentType: opts.agentType + '-fb' }));
+}
+// Resume must target whichever child actually produced the result.
+const labelFor = base => usedFallbacks.some(f => f.label === base) ? base + '-fb' : base;
 const tier = args.bio ? 'high' : (['lite', 'standard', 'high'].includes(args.tier) ? args.tier : 'standard');
 log('Tier: ' + tier);
 
@@ -123,10 +143,10 @@ const planPrompt =
   (tier === 'lite'
     ? '\n\nReturn a SHORT plan (≤ 15 lines): steps, acceptance criteria, verify command.'
     : '\n\nReturn a concise plan: ordered implementation steps and acceptance criteria.');
-let planSummary = await agent(planPrompt, { label: 'plan', agentType: 'lange' });
+let planSummary = await agentFb(planPrompt, { label: 'plan', agentType: 'lange' });
 if (planSummary === null) {
   log('lange returned null for the initial plan; retrying once with a fresh dispatch');
-  planSummary = await agent(planPrompt, { label: 'plan', agentType: 'lange' });
+  planSummary = await agentFb(planPrompt, { label: 'plan', agentType: 'lange' });
 }
 
 // --- Plan Gate (gerald reviews the plan; at most 2 revision rounds) ---
@@ -152,7 +172,7 @@ if (planSummary === null) {
 }
 for (let gateRound = 0; tier === 'high' && gateRound <= 1; gateRound++) {
   log('Plan gate round ' + (gateRound + 1) + ': gerald reviewing the plan');
-  gateVerdict = await agent(
+  gateVerdict = await agentFb(
     boundary + '\n\nTask:\n' + task +
     '\n\nProposed plan:\n' + planSummary + '\n\n' + planGateLens +
     '\nReturn your verdict via the structured output tool.',
@@ -177,7 +197,7 @@ for (let gateRound = 0; tier === 'high' && gateRound <= 1; gateRound++) {
     '\n\nYour previous plan:\n' + planSummary +
     '\n\nPlan-gate findings to address:\n' + findingsText +
     '\n\nRevise the plan (do NOT implement). Return the full revised plan.',
-    { label: 'plan', resume: 'plan' }
+    { label: labelFor('plan'), resume: labelFor('plan') }
   );
   if (revised !== null) planSummary = revised;
   else log('lange returned null during plan revision; gerald re-reviews the unrevised plan');
@@ -194,7 +214,7 @@ const implPrompt =
   '\n\nReturn a short summary of what you changed and the verification result.';
 const implOpts = { label: 'impl', agentType: implType };
 if (verify) implOpts.gate = verify;
-let implResult = await agent(implPrompt, implOpts);
+let implResult = await agentFb(implPrompt, implOpts);
 let gateOk = true; // non-null impl with a gate means the gate passed
 if (implResult === null) {
   if (verify) {
@@ -203,7 +223,7 @@ if (implResult === null) {
     implResult = await agent(
       boundary + '\n\nThe verification command `' + verify +
       '` is still failing. Find the cause and fix it.',
-      { label: 'impl', resume: 'impl' }
+      { label: labelFor('impl'), resume: labelFor('impl') }
     );
     const verified = await agent(
       boundary + '\n\nRun `' + verify + '` and report the result. Change nothing.',
@@ -227,7 +247,7 @@ function reviewThunks(round, names, prevOpen) {
     ? '\n\nRE-REVIEW: check ONLY whether these findings of yours are fixed (do not do a fresh full review):\n'
     : '';
   const make = (agentType, lens) => () =>
-    agent(
+    agentFb(
       boundary + '\n\nYou are reviewing round ' + round + ' of this task:\n' + task +
       '\n\nPlan / acceptance criteria:\n' + planSummary + '\n\n' + diffHint +
       (verify ? '\nVerification command: `' + verify + '` (run it if useful).' : '') +
@@ -288,7 +308,7 @@ while (!noVerdicts && open.length > 0 && rounds < 2) {
     '\n\nFix each finding:\n' + findingsText +
     (verify ? '\n\nVerification command (MUST still pass): `' + verify + '`' : '') +
     '\n\nReturn a short summary of the fixes.',
-    { label: 'impl', resume: 'impl' }
+    { label: labelFor('impl'), resume: labelFor('impl') }
   );
   if (fixResult === null) log(implType + ' returned null during fix round ' + rounds);
   const prevOpen = open;
@@ -322,6 +342,7 @@ return {
   rounds,
   openFindings: open,
   deferredFindings: deferred,
+  fallbacks: usedFallbacks,
   gateOk,
   tier,
   planGate: tier === 'high' ? 'APPROVED' : 'SKIPPED (' + tier + ')',
