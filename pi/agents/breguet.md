@@ -4,7 +4,6 @@ description: Implementation agent for biophysics/MD/FEP work (builds simulation,
 model: github-copilot/claude-opus-4.8
 color: pink
 disallowed_tools: plan_mode_question, plan_mode_complete
-max_turns: 50
 ---
 
 ## How you are wired into pi

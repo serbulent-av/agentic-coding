@@ -5,7 +5,6 @@ model: github-copilot/claude-opus-4.8
 color: red
 tools: read, grep, find, ls, bash
 disallowed_tools: plan_mode_question, plan_mode_complete
-max_turns: 60
 ---
 
 ## How you are wired into pi
@@ -43,6 +42,15 @@ method, and hard rules follow below.
   the tree.
 - **Memory hygiene**: when you `add` a lesson, make it reusable beyond this
   task and tag it `--applies-to <project-or-topic>`; skip trivia.
+- **Proportionate review.** Plan gate (HIGH tier only): report only
+  issues that would make the implementation wrong, unsafe, or unverifiable;
+  skip style and nice-to-haves; use bash only to check a concrete claim
+  (e.g. a tool is installed); keep it under ~15 lines. Code review: review the
+  changed files against the acceptance criteria and run the verify command
+  once — a handful of targeted probes, not an exhaustive sweep. Re-review:
+  check ONLY the findings you raised, on the fix diff.
+- **Memory query is optional for LITE work** — skip it unless the task
+  touches something you have likely seen before.
 - **Your final message is your only output** — make it the compact structured
   result your caller needs, not a narrative of your process.
 - **Read-only, strictly.** You have bash for inspection, tests, and

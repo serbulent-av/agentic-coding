@@ -8,10 +8,16 @@ is installed as sub-agents: `patek` (team lead), who drives `lange` (plan),
 POINT — the main session dispatches ONE `orch` with the user's full goal whenever
 the team is activated. Team assets live in `~/.pi/agent/agentic-coding/`.
 
-The pipeline is a hard gate sequence: **lange always plans → gerald gates the plan
-(adversarial plan review, ≤2 revision rounds, then BLOCKED) → philipe implements
-(breguet for biophysics/MD/FEP) → sohne + gerald review code**. Breguet never
-reviews his own implementation.
+The pipeline is **tiered by risk** — every agent hop costs 30–120 s, so ceremony
+scales with the task:
+- **LITE** (small, clear, ≤ ~3 files): lange (short plan) → philipe → gerald review
+- **STANDARD** (default): lange → philipe → sohne + gerald review (parallel)
+- **HIGH** (security/auth, untrusted input, data deletion/migration, concurrency,
+  public API breaks, infra/deploy/CI, irreversible ops, biophysics/MD/FEP):
+  lange → gerald plan gate (≤1 revision round, then BLOCKED) → philipe/breguet →
+  sohne + gerald review
+Only CRITICAL/MAJOR findings trigger a fix round (≤2); MINORs are deferred; only the
+blocking reviewer re-checks. Breguet never reviews his own implementation.
 
 ## When the team is activated (automatically, no need for the user to ask)
 
@@ -26,7 +32,7 @@ reviews his own implementation.
 
 **Prefer the saved workflow for team runs**: when the user says "run as an agentic
 team" / "use the workflow", invoke the saved deterministic workflow `team-pipeline`
-via SubagentWorkflow with args `{task, files, verify?, bio?}` (it lives at
+via SubagentWorkflow with args `{task, files, verify?, tier?, bio?}` (`tier`: lite | standard | high) (it lives at
 `~/.pi/agent/workflows/team-pipeline.js`, available; `bio: true` routes
 implementation to `breguet` and gives gerald a scientific-scrutiny lens at the
 plan gate) instead of ad-hoc dispatch. Fall back to dispatching ONE `orch` per the policy below when
@@ -37,7 +43,8 @@ Note: the pi-subagents plugin is NOT the problem — nested delegation
 it; conductor fan-out is enforced by the agents' tool sets, not the plugin.
 
 1. **Memory first (dispatcher-owned)**: `GRAPH_PATH="$HOME/.pi/agent/agentic-coding/memory/graph.jsonl" python3 "$HOME/.pi/agent/agentic-coding/memory/graph_memory.py" query "<task keywords>" --agent orch --k 5`
-   and embed the relevant hits into the orch brief. At close-out, record
+   and embed the relevant hits into the orch brief. Include a suggested `TIER:`.
+   Do not split small goals into several teams — one team per substantial task. At close-out, record
    durable lessons with the same script's `add` subcommand. Memory duty is fully
    yours because the conductors (patek/orch) no longer have shell access — they
    never query or add lessons themselves.
@@ -59,9 +66,22 @@ it; conductor fan-out is enforced by the agents' tool sets, not the plugin.
    one patek team).
    Note: `maxSubagentDepth: 3` exactly fits the chain main → orch → patek → role
    agents.
-4. **While orch runs**: don't duplicate its work and don't poll. Handle other
-   requests. When orch relays a team's `NEEDS_INPUT`, ask the user, then resume
-   that orch with `Agent({ resume: <id>, prompt: <answers> })`.
+4. **While orch runs — wall-clock watchdog**: predict a deadline before
+   dispatch (LITE ≈ 4 min, STANDARD ≈ 8 min, HIGH ≈ 15 min per team; parallel
+   teams → the max, serial → the sum; +2 min for orch) and put it in the brief.
+   Dispatch orch in the background, then run the watchdog (the one sanctioned
+   exception to "don't poll"):
+   `python3 ~/.pi/agent/agentic-coding/bin/team-watch.py <orch-id> --deadline <seconds>`
+   (bash timeout = deadline + 60). Exit 0 = finished in time. Exit 3 = deadline
+   exceeded: read the snapshot (which agent is running, its idle time, last tool,
+   last text, model), diagnose the cause (stuck loop, failing check, slow model,
+   scope creep, waiting on a hung tool), then intervene — `steer_subagent` orch
+   with the diagnosis and a concrete instruction (it lands when the current team
+   returns), tell the user what is happening and point them to FleetView
+   (`/agents`) to steer or stop the nested agent directly, or re-arm the watchdog
+   with a short extension if it is clearly progressing. Never extend silently.
+   When orch relays a team's `NEEDS_INPUT`, ask the user, then resume that orch
+   with `Agent({ resume: <id>, prompt: <answers> })`.
 5. **Close out — trust but verify**: inspect the real result (`git diff`/`git status`
    when in a repo, run the tests) before reporting. Report per team (as surfaced by
    orch): status, files changed, review verdicts (Sohne/Gerald LGTM or BLOCKED),

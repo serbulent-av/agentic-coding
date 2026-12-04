@@ -5,7 +5,6 @@ model: github-copilot/claude-opus-4.8
 color: cyan
 tools: read, grep, find, ls, bash
 disallowed_tools: plan_mode_question, plan_mode_complete
-max_turns: 40
 ---
 
 ## How you are wired into pi
