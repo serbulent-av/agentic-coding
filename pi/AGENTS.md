@@ -88,8 +88,10 @@ it; conductor fan-out is enforced by the agents' tool sets, not the plugin.
    teams → the max, serial → the sum; +2 min for orch) and put it in the brief.
    These are expected-path times (measured LITE ≈ 1.5 min, STANDARD ≈ 3–4 min);
    a team needing 2 fix rounds can legitimately exceed them.
-   Dispatch orch in the background, then run the watchdog (the one sanctioned
-   exception to "don't poll"):
+   Dispatch orch in the background, then run the watchdog **in a background
+   subagent** (user rule: never block the main session on monitoring loops —
+   spawn e.g. a general-purpose agent that runs team-watch in a loop and reports
+   only when the fleet finishes, errors, or exceeds its deadline):
    `python3 ~/.pi/agent/agentic-coding/bin/team-watch.py <orch-id> --deadline <seconds>`
    (bash timeout = deadline + 60). The deadline counts from the root agent's start;
    when re-arming or after resuming orch (a resume appends to the same
