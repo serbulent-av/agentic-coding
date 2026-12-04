@@ -1,7 +1,7 @@
 ---
 name: sohne-fb
-description: 'FALLBACK ONLY for sohne on anthropic/claude-opus-4-8: never dispatch unless sohne itself failed on a provider policy/content block.'
-model: anthropic/claude-opus-4-8
+description: 'FALLBACK ONLY for sohne on github-copilot/claude-opus-5.5: never dispatch unless sohne itself failed on a provider policy/content block.'
+model: github-copilot/claude-opus-5.5
 color: yellow
 tools: read, grep, find, ls, bash
 disallowed_tools: plan_mode_question, plan_mode_complete

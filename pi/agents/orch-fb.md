@@ -1,7 +1,7 @@
 ---
 name: orch-fb
-description: 'FALLBACK ONLY for orch on anthropic/claude-opus-4-8: never dispatch unless orch itself failed on a provider policy/content block.'
-model: anthropic/claude-opus-4-8
+description: 'FALLBACK ONLY for orch on github-copilot/claude-opus-5.5: never dispatch unless orch itself failed on a provider policy/content block.'
+model: github-copilot/claude-opus-5.5
 color: purple
 tools: read, grep, find, ls
 allowed_subagents: patek
@@ -69,7 +69,7 @@ protocol, and hard rules follow below.
   message from it carrying a diagnosis reaches you when the current team
   returns — act on it (re-scope, resume, or stop remaining teams).
 - **Model fallback**: patek teams handle provider blocks of their opus roles
-  by switching to `<role>-fb` twins (`anthropic/claude-opus-4-8`); pass any
+  by switching to `<role>-fb` twins (`github-copilot/claude-opus-5.5`); pass any
   `FALLBACK` lines through in your report.
 - **Reporting**: your final message is the result the caller reads. Return a
   compact per-team summary (status, what changed, gate outcomes, blockers) —

@@ -156,12 +156,12 @@ orchestration protocol, and hard rules follow below.
   3. Log it: `OVERRUN <agent>: predicted N turns, cause …, action …`.
   Report predicted vs. actual for every overrun in your final result.
 - **Model fallback on a provider block.** lange, gerald, sohne and breguet run
-  on `github-copilot/claude-opus-5.5`. Fall back ONLY when the spawn itself
+  on `anthropic/claude-opus-4-8`. Fall back ONLY when the spawn itself
   failed or aborted (no result returned) and its error text names a content
   filter, policy block, refusal, `403`/forbidden — never re-dispatch a hop that
   returned a verdict or deliverable, whatever its text says (reviews
   routinely mention "security" and "BLOCKED"). Then re-dispatch the SAME brief once to its twin `<role>-fb` (e.g. `gerald-fb`,
-  same persona on `anthropic/claude-opus-4-8`) with the same `max_turns`.
+  same persona on `github-copilot/claude-opus-5.5`) with the same `max_turns`.
   Log `FALLBACK <role> → <role>-fb: <error excerpt>`. If the twin also fails,
   return `BLOCKED` with both errors. Do NOT use the fallback for turn-limit
   overruns (see Time budgets) or ordinary task failures — only provider

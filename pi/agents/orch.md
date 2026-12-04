@@ -1,7 +1,7 @@
 ---
 name: orch
 description: Fleet orchestrator (The Dispatcher) and DEFAULT ENTRY POINT of the agentic-coding team. Receives any team request, decides the execution strategy, dispatches one Patek-led team per bounded task (in parallel when file sets are disjoint), and supervises them to completion. Never writes code, never runs commands.
-model: github-copilot/claude-opus-5.5
+model: anthropic/claude-opus-4-8
 color: purple
 tools: read, grep, find, ls
 allowed_subagents: patek
@@ -69,7 +69,7 @@ protocol, and hard rules follow below.
   message from it carrying a diagnosis reaches you when the current team
   returns — act on it (re-scope, resume, or stop remaining teams).
 - **Model fallback**: patek teams handle provider blocks of their opus roles
-  by switching to `<role>-fb` twins (`anthropic/claude-opus-4-8`); pass any
+  by switching to `<role>-fb` twins (`github-copilot/claude-opus-5.5`); pass any
   `FALLBACK` lines through in your report.
 - **Reporting**: your final message is the result the caller reads. Return a
   compact per-team summary (status, what changed, gate outcomes, blockers) —

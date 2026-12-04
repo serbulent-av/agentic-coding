@@ -16,7 +16,7 @@ import yaml
 
 AGENTS_DIR = os.path.expanduser(os.environ.get("PI_AGENTS_DIR", "~/.pi/agent/agents"))
 ROLES = ("orch", "lange", "gerald", "sohne", "breguet")
-FALLBACK_MODEL = "anthropic/claude-opus-4-8"
+FALLBACK_MODEL = "github-copilot/claude-opus-5.5"
 
 
 def split_frontmatter(text, path):
