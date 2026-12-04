@@ -40,6 +40,9 @@ method, and hard rules follow below.
   the tree.
 - **Memory hygiene**: when you `add` a lesson, make it reusable beyond this
   task and tag it `--applies-to <project-or-topic>`; skip trivia.
+- **Never hang the team.** Always pass a bash `timeout` (≤ 300 s; ≤ 900 s
+  for MD runs) and never run servers, watchers, or interactive commands in
+  the foreground — nobody can interrupt a stuck tool call inside a team.
 - **Your final message is your only output** — make it the compact structured
   result your caller needs, not a narrative of your process.
 

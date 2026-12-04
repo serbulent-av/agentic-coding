@@ -11,8 +11,16 @@ Usage:
   team-watch.py ROOT_AGENT_ID [--deadline SECONDS] [--poll SECONDS]
 
 Without --deadline it prints one snapshot. With --deadline it blocks until the
-root agent finishes (exit 0) or the deadline passes (exit 3), then prints the
-snapshot so the dispatcher can diagnose and intervene (steer_subagent).
+root agent finishes (exit 0), fails — stopReason error/aborted — (exit 4), or the
+deadline passes (exit 3), then prints the snapshot so the dispatcher can
+diagnose and intervene (steer_subagent). The deadline counts from the root
+agent's first transcript entry, so a watcher started late does not get extra
+time. A root whose transcript has not appeared yet is waited for (up to the
+deadline). Exit 2 = bad/ambiguous root id.
+
+The tree is rebuilt by matching each child's first message to a parent's
+`Agent` call prompt (transcripts carry no parent id); resumes and steers
+append to the existing child transcript.
 """
 import argparse
 import datetime as dt
@@ -25,11 +33,13 @@ import time
 ROLES = ("orch", "patek", "lange", "gerald", "philipe", "breguet", "sohne")
 
 
-def find_tasks_dir(root_id):
-    hits = glob.glob(f"/tmp/pi-subagents-*/**/tasks/{root_id}*.output", recursive=True)
-    if not hits:
-        sys.exit(f"team-watch: no transcript found for agent {root_id}")
-    return os.path.dirname(max(hits, key=os.path.getmtime)), hits[0]
+def find_root(root_id):
+    """Path of the root transcript; None if not there yet. Exits 2 if ambiguous."""
+    hits = glob.glob(f"/tmp/pi-subagents-*/**/tasks/{glob.escape(root_id)}*.output", recursive=True)
+    if len(hits) > 1:
+        print(f"team-watch: id {root_id!r} is ambiguous ({len(hits)} transcripts)", file=sys.stderr)
+        sys.exit(2)
+    return hits[0] if hits else None
 
 
 def parse_ts(s):
@@ -70,13 +80,29 @@ def guess_role(brief, entries):
     return next((r for r in ROLES if r in head), "?")
 
 
+def ts_of(e):
+    v = e.get("timestamp")
+    try:
+        if isinstance(v, (int, float)):
+            return dt.datetime.fromtimestamp(v / 1000, dt.timezone.utc)
+        return parse_ts(v) if isinstance(v, str) else None
+    except ValueError:
+        return None
+
+
+def agent_prompts(entries):
+    return [b["arguments"].get("prompt", "") for e in entries if e.get("type") == "assistant"
+            for b in (e.get("message", {}).get("content") or [])
+            if isinstance(b, dict) and b.get("name") == "Agent" and isinstance(b.get("arguments"), dict)]
+
+
 def summarize(path, now):
-    entries = load(path)
+    entries = [e for e in load(path) if isinstance(e, dict) and ts_of(e)]
     if not entries:
         return None
     first = entries[0]
     brief = text_of(first.get("message", {}).get("content"))
-    start = parse_ts(first["timestamp"])
+    start = ts_of(first)
     last = entries[-1]
     turns, last_tool, model = 0, "-", "-"
     for e in entries:
@@ -89,15 +115,20 @@ def summarize(path, now):
                     args = json.dumps(b.get("arguments") or b.get("input") or {})[:70]
                     last_tool = f"{b.get('name')} {args}"
     lm = last.get("message", {})
-    done = last.get("type") == "assistant" and lm.get("stopReason") in ("stop", "end_turn") and not any(
+    stop = lm.get("stopReason") if last.get("type") == "assistant" else None
+    done = stop in ("stop", "end_turn") and not any(
         isinstance(b, dict) and b.get("type") in ("toolCall", "tool_use") for b in lm.get("content") or []
     )
-    end = parse_ts(last["timestamp"]) if done else now
-    idle = (now - parse_ts(last["timestamp"])).total_seconds()
+    state = "done" if done else "failed" if stop in ("error", "aborted") else "running"
+    end = ts_of(last) if state != "running" else now
+    idle = (now - ts_of(last)).total_seconds()
     return {
         "id": os.path.basename(path)[:8],
         "role": guess_role(brief, entries),
-        "state": "done" if done else "running",
+        "state": state,
+        "path": path,
+        "brief": brief.strip(),
+        "prompts": [p.strip() for p in agent_prompts(entries)],
         "start": start,
         "elapsed": (end - start).total_seconds(),
         "idle": idle,
@@ -108,25 +139,38 @@ def summarize(path, now):
     }
 
 
-def snapshot(tasks_dir, root_path):
+def snapshot(root_path):
+    """(root, rows) with rows = root + its descendants in start order; root None if empty."""
     now = dt.datetime.now(dt.timezone.utc)
     root = summarize(root_path, now)
-    rows = []
-    for p in glob.glob(os.path.join(tasks_dir, "*.output")):
-        s = summarize(p, now)
-        if s and s["start"] >= root["start"] - dt.timedelta(seconds=1):
-            rows.append(s)
-    rows.sort(key=lambda r: r["start"])
-    return root, rows
+    if root is None:
+        return None, []
+    others = []
+    for p in glob.glob(os.path.join(os.path.dirname(root_path), "*.output")):
+        if p != root_path:
+            s = summarize(p, now)
+            if s and s["start"] >= root["start"] - dt.timedelta(seconds=1):
+                others.append(s)
+    tree, frontier = [root], [root]
+    while frontier:
+        parent = frontier.pop()
+        wanted = set(parent["prompts"])
+        kids = [s for s in others if s["brief"] in wanted and s["start"] >= parent["start"]]
+        for k in kids:
+            others.remove(k)
+        tree += kids
+        frontier += kids
+    tree.sort(key=lambda r: r["start"])
+    return root, tree
 
 
 def report(root, rows):
     print(f"root {root['id']} ({root['role']}): {root['state']}, {root['elapsed']:.0f}s elapsed")
     for r in rows:
-        flag = "  <-- RUNNING" if r["state"] == "running" else ""
+        flag = {"running": "  <-- RUNNING", "failed": "  <-- FAILED"}.get(r["state"], "")
         print(f"  {r['start']:%H:%M:%S} {r['role']:8} {r['id']} {r['state']:7} {r['elapsed']:5.0f}s "
               f"turns={r['turns']:<3} idle={r['idle']:.0f}s {r['model']}{flag}")
-        if r["state"] == "running":
+        if r["state"] != "done":
             print(f"      last tool: {r['last_tool']}")
             print(f"      last text: {r['last_text'] or '-'}")
 
@@ -137,22 +181,39 @@ def main():
     ap.add_argument("--deadline", type=float, help="seconds to wait for the root agent before reporting")
     ap.add_argument("--poll", type=float, default=10)
     a = ap.parse_args()
-    tasks_dir, root_path = find_tasks_dir(a.root)
-    if a.deadline is None:
-        report(*snapshot(tasks_dir, root_path))
-        return 0
-    stop_at = time.monotonic() + a.deadline
+    if len(a.root) < 6:
+        print("team-watch: give at least 6 characters of the root agent id", file=sys.stderr)
+        return 2
+    started = time.monotonic()
     while True:
-        root, rows = snapshot(tasks_dir, root_path)
-        if root["state"] == "done":
-            print("FINISHED within deadline")
+        root_path = find_root(a.root)
+        root, rows = snapshot(root_path) if root_path else (None, [])
+        if a.deadline is None:
+            if root is None:
+                print(f"team-watch: no transcript yet for agent {a.root}", file=sys.stderr)
+                return 2
             report(root, rows)
             return 0
-        if time.monotonic() >= stop_at:
-            print(f"DEADLINE EXCEEDED ({a.deadline:.0f}s) — diagnose and intervene")
+        if root and root["state"] == "done":
+            print("FINISHED within deadline" if root["elapsed"] <= a.deadline
+                  else f"FINISHED, but past the {a.deadline:.0f}s deadline")
             report(root, rows)
+            return 0
+        if root and root["state"] == "failed":
+            print("ROOT FAILED (error/aborted) — read its result; provider block → fallback")
+            report(root, rows)
+            return 4
+        # Deadline counts from the root's own start once it is known.
+        spent = root["elapsed"] if root else time.monotonic() - started
+        remaining = a.deadline - spent
+        if remaining <= 0:
+            print(f"DEADLINE EXCEEDED ({a.deadline:.0f}s) — diagnose and intervene")
+            if root:
+                report(root, rows)
+            else:
+                print(f"  no readable transcript (yet) for agent {a.root}")
             return 3
-        time.sleep(a.poll)
+        time.sleep(max(0.5, min(a.poll, remaining)))
 
 
 if __name__ == "__main__":

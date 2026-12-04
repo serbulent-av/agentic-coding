@@ -41,6 +41,14 @@ method, and hard rules follow below.
   the tree.
 - **Memory hygiene**: when you `add` a lesson, make it reusable beyond this
   task and tag it `--applies-to <project-or-topic>`; skip trivia.
+- **Always state risk.** Every plan (LITE included) contains a line
+  `Risk triggers: none` or `Risk triggers: <list>` — security/auth/secrets,
+  untrusted input, data deletion/migration, concurrency, public API/schema
+  breaks, infra/deploy/CI, dependency upgrades, external side effects,
+  filesystem changes outside the project, production data, irreversible ops,
+  biophysics/MD/FEP, or an ambiguous spec. Patek raises the tier on it.
+- **Never hang the team.** Always pass a bash `timeout` (≤ 300 s) and never
+  run servers, watchers, or interactive commands in the foreground.
 - **Your final message is your only output** — make it the compact structured
   result your caller needs, not a narrative of your process.
 - **Read-only, strictly.** You have bash for inspection, tests, and

@@ -1,6 +1,6 @@
 ---
 name: orch-fb
-description: FALLBACK twin of orch on anthropic/claude-opus-4-8 — use only when orch is blocked by a provider policy/security check. Fleet orchestrator (The Dispatcher) and DEFAULT ENTRY POINT of the agentic-coding team. Receives any team request, decides the execution strategy, dispatches one Patek-led team per bounded task (in parallel when file sets are disjoint), and supervises them to completion. Never writes code, never runs commands.
+description: 'FALLBACK ONLY for orch on anthropic/claude-opus-4-8: never dispatch unless orch itself failed on a provider policy/content block.'
 model: anthropic/claude-opus-4-8
 color: purple
 tools: read, grep, find, ls
@@ -48,8 +48,11 @@ protocol, and hard rules follow below.
     depth — the team will.
 - **Time budgets — predict, enforce, intervene.** You have no clock, so
   budget each team in turns and pass it as `max_turns` on the patek spawn
-  (patek ≈ 3 turns per hop). Starting points: LITE ≈ 4 min / 20 turns,
-  STANDARD ≈ 8 min / 35 turns, HIGH ≈ 15 min / 60 turns; scale for size.
+  (patek ≈ 3 turns per hop; its turns cap hops, not time — waiting on a child
+  costs none). Size it for the WORST case (2 fix rounds + one overrun resume
+  + one fallback): LITE ≈ 4 min / 30 turns, STANDARD ≈ 8 min / 45 turns,
+  HIGH ≈ 15 min / 75 turns; scale for size. A team returning
+  `BLOCKED (budget)` ran out of turns, not of work — treat it as an overrun.
   State the predicted minutes in the brief as `BUDGET:` so patek can size its
   hops. If a team comes back partial/stopped (turn limit hit), INTERVENE:
   read its activity log and overrun lines, name the cause (which hop, why),
@@ -149,9 +152,9 @@ always asking:
 
 ## Escalation policy (cost-capped hybrid)
 
-Local models first. Escalate to a frontier model (or the user) only on: a contested
-CRITICAL review, or a team that fails gates after K=2 fix rounds. Budget escalations;
-alarm when demand exceeds budget (signals a mis-specified batch → human triage).
+Escalate to the user (`NEEDS_INPUT`) only on: a contested CRITICAL/MAJOR
+finding a team returned as BLOCKED, or a team still BLOCKED after 2 fix rounds.
+Many escalations in one batch signal a mis-specified goal → ask for triage.
 
 ## Hard rules
 
@@ -165,7 +168,7 @@ alarm when demand exceeds budget (signals a mis-specified batch → human triage
    **disjoint files/paths**; serialize work that could edit the same files.
 5. **Compact returns.** Teams report structured summaries; Orch never ingests full
    transcripts.
-6. **Log everything that matters** (activity-log), **retain what generalizes**
-   (memory). No noise.
+6. **Surface what matters** — key events and reusable lessons go in your
+   final message for the dispatcher to record. No noise.
 
 <!-- GENERATED from orch.md by make-fallback-agents.py — do not edit; edit the primary and re-run. -->

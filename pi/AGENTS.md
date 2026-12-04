@@ -10,10 +10,13 @@ the team is activated. Team assets live in `~/.pi/agent/agentic-coding/`.
 
 The pipeline is **tiered by risk** — every agent hop costs 30–120 s, so ceremony
 scales with the task:
-- **LITE** (small, clear, ≤ ~3 files): lange (short plan) → philipe → gerald review
+- **LITE** (small, clear, ≤ ~3 files, and NO risk trigger — any trigger forces
+  HIGH regardless of size): lange (short plan) → philipe → gerald review
 - **STANDARD** (default): lange → philipe → sohne + gerald review (parallel)
 - **HIGH** (security/auth, untrusted input, data deletion/migration, concurrency,
-  public API breaks, infra/deploy/CI, irreversible ops, biophysics/MD/FEP):
+  public API breaks, infra/deploy/CI, dependency upgrades, external side effects,
+  filesystem changes outside the project, production data, irreversible ops,
+  biophysics/MD/FEP):
   lange → gerald plan gate (≤1 revision round, then BLOCKED) → philipe/breguet →
   sohne + gerald review
 Only CRITICAL/MAJOR findings trigger a fix round (≤2); MINORs are deferred; only the
@@ -72,7 +75,9 @@ it; conductor fan-out is enforced by the agents' tool sets, not the plugin.
    Dispatch orch in the background, then run the watchdog (the one sanctioned
    exception to "don't poll"):
    `python3 ~/.pi/agent/agentic-coding/bin/team-watch.py <orch-id> --deadline <seconds>`
-   (bash timeout = deadline + 60). Exit 0 = finished in time. Exit 3 = deadline
+   (bash timeout = deadline + 60). The deadline counts from the root agent's start.
+   Exit 0 = finished (the first line says whether it was past the deadline); exit 4 = the root errored/aborted (read its result,
+   apply Model fallback below if it was a provider block); exit 3 = deadline
    exceeded: read the snapshot (which agent is running, its idle time, last tool,
    last text, model), diagnose the cause (stuck loop, failing check, slow model,
    scope creep, waiting on a hung tool), then intervene — `steer_subagent` orch
@@ -80,11 +85,13 @@ it; conductor fan-out is enforced by the agents' tool sets, not the plugin.
    returns), tell the user what is happening and point them to FleetView
    (`/agents`) to steer or stop the nested agent directly, or re-arm the watchdog
    with a short extension if it is clearly progressing. Never extend silently.
+   If one agent sits idle in the same tool call for > 5 min, tell the user to stop
+   it in `/agents` now — a steer to orch will not reach it.
    When orch relays a team's `NEEDS_INPUT`, ask the user, then resume that orch
    with `Agent({ resume: <id>, prompt: <answers> })`.
    **Model fallback**: opus roles run on `github-copilot/claude-opus-5.5`. If orch
-   itself fails because the provider blocked it (content filter, policy,
-   safety/security check, 403, refusal), re-dispatch the same brief once to
+   itself FAILS (no result returned) and the error names a content filter, policy
+   block, 403/forbidden or a refusal, re-dispatch the same brief once to
    `orch-fb` (same persona on `anthropic/claude-opus-4-8`). Patek handles the
    same fallback for lange/gerald/sohne/breguet via their `-fb` twins. A spawn's
    `model:` param cannot do this — the agent file's model wins. After editing any
