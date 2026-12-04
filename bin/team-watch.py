@@ -8,7 +8,7 @@ nested agents included) and reports every agent of the run: role, state,
 elapsed time, turns, and its latest activity.
 
 Usage:
-  team-watch.py ROOT_AGENT_ID [--deadline SECONDS] [--poll SECONDS]
+  team-watch.py ROOT_AGENT_ID [--deadline SECONDS] [--from-now] [--idle-warn SECONDS] [--poll SECONDS]
 
 Without --deadline it prints one snapshot. With --deadline it blocks until the
 root agent finishes (exit 0), fails — stopReason error/aborted — (exit 4), or the
@@ -17,6 +17,16 @@ diagnose and intervene (steer_subagent). The deadline counts from the root
 agent's first transcript entry, so a watcher started late does not get extra
 time. A root whose transcript has not appeared yet is waited for (up to the
 deadline). Exit 2 = bad/ambiguous root id.
+
+--from-now counts the deadline from when the watcher starts instead — use it to
+re-arm after an intervention or after resuming orch (a resume appends to the
+same transcript, so the root's start would include the user's think time). A
+root that already finished before the watcher started gets a 30 s grace period
+for the resumed turn to appear.
+Exit 5 = a leaf agent (one with no running child) has been idle in the same
+step for more than --idle-warn seconds (default 300), or longer than its pending
+tool call's own `timeout` + 60 s if that is larger: probably a hung tool.
+Conductors waiting on a child are never flagged.
 
 The tree is rebuilt by matching each child's first message to a parent's
 `Agent` call prompt (transcripts carry no parent id); resumes and steers
@@ -120,6 +130,16 @@ def summarize(path, now):
         isinstance(b, dict) and b.get("type") in ("toolCall", "tool_use") for b in lm.get("content") or []
     )
     state = "done" if done else "failed" if stop in ("error", "aborted") else "running"
+    # A pending tool call with its own timeout (bash `timeout`, seconds) may
+    # legitimately stay idle that long — e.g. an MD run with timeout 900.
+    pending_timeout = 0
+    if state == "running" and last.get("type") == "assistant":
+        for b in lm.get("content") or []:
+            if isinstance(b, dict) and b.get("type") in ("toolCall", "tool_use"):
+                try:
+                    pending_timeout = max(pending_timeout, float((b.get("arguments") or b.get("input") or {}).get("timeout") or 0))
+                except (TypeError, ValueError):
+                    pass
     end = ts_of(last) if state != "running" else now
     idle = (now - ts_of(last)).total_seconds()
     return {
@@ -132,6 +152,7 @@ def summarize(path, now):
         "start": start,
         "elapsed": (end - start).total_seconds(),
         "idle": idle,
+        "pending_timeout": pending_timeout,
         "turns": turns,
         "model": model,
         "last_tool": last_tool,
@@ -164,6 +185,17 @@ def snapshot(root_path):
     return root, tree
 
 
+def hung_leaves(rows, limit):
+    """Running agents with no running child, idle longer than limit (or than their
+    pending tool's own timeout + 60 s, whichever is larger)."""
+    if not limit:
+        return []
+    running = [r for r in rows if r["state"] == "running"]
+    waiting = {id(p) for p in running for c in running if c is not p and c["brief"] in set(p["prompts"])}
+    return [r for r in running if id(r) not in waiting
+            and r["idle"] > max(limit, r["pending_timeout"] + 60 if r["pending_timeout"] else 0)]
+
+
 def report(root, rows):
     print(f"root {root['id']} ({root['role']}): {root['state']}, {root['elapsed']:.0f}s elapsed")
     for r in rows:
@@ -179,12 +211,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root")
     ap.add_argument("--deadline", type=float, help="seconds to wait for the root agent before reporting")
+    ap.add_argument("--from-now", action="store_true", help="count the deadline from now (re-arm/resume)")
+    ap.add_argument("--idle-warn", type=float, default=300, help="exit 5 if a leaf agent is idle this long (0 = off)")
     ap.add_argument("--poll", type=float, default=10)
     a = ap.parse_args()
     if len(a.root) < 6:
         print("team-watch: give at least 6 characters of the root agent id", file=sys.stderr)
         return 2
     started = time.monotonic()
+    global START_WALL
+    START_WALL = dt.datetime.now(dt.timezone.utc)
     while True:
         root_path = find_root(a.root)
         root, rows = snapshot(root_path) if root_path else (None, [])
@@ -194,8 +230,16 @@ def main():
                 return 2
             report(root, rows)
             return 0
+        watched = time.monotonic() - started
+        # --from-now after a resume: the resumed root may not have appended its
+        # new turn yet, so an already-finished root gets a 30 s grace period.
+        if a.from_now and root and root["state"] == "done" and watched < 30 \
+                and root["start"] + dt.timedelta(seconds=root["elapsed"]) < START_WALL:
+            time.sleep(min(a.poll, 5))
+            continue
         if root and root["state"] == "done":
-            print("FINISHED within deadline" if root["elapsed"] <= a.deadline
+            took = watched if a.from_now else root["elapsed"]
+            print("FINISHED within deadline" if took <= a.deadline
                   else f"FINISHED, but past the {a.deadline:.0f}s deadline")
             report(root, rows)
             return 0
@@ -203,8 +247,15 @@ def main():
             print("ROOT FAILED (error/aborted) — read its result; provider block → fallback")
             report(root, rows)
             return 4
-        # Deadline counts from the root's own start once it is known.
-        spent = root["elapsed"] if root else time.monotonic() - started
+        stuck = hung_leaves(rows, a.idle_warn)
+        if stuck:
+            names = ", ".join("%s %s idle %ds" % (r["role"], r["id"], r["idle"]) for r in stuck)
+            print(f"IDLE LEAF: {names}"
+                  " — probably a hung tool; stop it in /agents, then re-arm with --from-now")
+            report(root, rows)
+            return 5
+        # Deadline counts from the root's own start once it is known (or from now).
+        spent = watched if (a.from_now or not root) else root["elapsed"]
         remaining = a.deadline - spent
         if remaining <= 0:
             print(f"DEADLINE EXCEEDED ({a.deadline:.0f}s) — diagnose and intervene")

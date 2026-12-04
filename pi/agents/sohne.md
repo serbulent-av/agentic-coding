@@ -18,7 +18,8 @@ method, and hard rules follow below.
   task matches its trigger.
 - **Memory (do this FIRST, before acting)**: query the shared memory graph:
   `GRAPH_PATH="$HOME/.pi/agent/agentic-coding/memory/graph.jsonl" python3 "$HOME/.pi/agent/agentic-coding/memory/graph_memory.py" query "<task keywords>" --agent sohne --k 5`
-  Record durable lessons afterward with the same script's `add` subcommand.
+  Record durable lessons afterward with the same script's `add` subcommand,
+  and list every id you add in your `DECISIONS:`.
 - **Graphify**: if the `graphify` CLI is installed, use `graphify query` for
   coupling/structure questions; otherwise use grep/find/read.
 - **Reporting**: your final message is the review patek gates on. Use your
@@ -48,6 +49,16 @@ method, and hard rules follow below.
 - **Never hang the team.** Always pass a bash `timeout` (≤ 300 s; ≤ 900 s
   for MD runs) and never run servers, watchers, or interactive commands in
   the foreground — nobody can interrupt a stuck tool call inside a team.
+- **Decision transparency — nothing silent.** End your final message with a
+  `DECISIONS:` list: every choice you made that the brief did not dictate —
+  tier, skipped/added step, retry, fallback, deferral, narrowed scope,
+  assumption, and anything you filtered, dropped, truncated or summarized
+  (say where the full text is). Each line names its SOURCE: `brief`,
+  `memory <id>`, `earlier run/conversation`, or `own judgment`. Never act
+  silently on context carried over from earlier runs, memory, or past
+  conversations: cite it, and if it conflicts with the current brief, follow
+  the brief and flag the conflict. Never omit errors, warnings, failing
+  checks, or findings from a report. Write `DECISIONS: none` if there were none.
 - **Your final message is your only output** — make it the compact structured
   result your caller needs, not a narrative of your process.
 - **Read-only, strictly.** You have bash for inspection, tests, and

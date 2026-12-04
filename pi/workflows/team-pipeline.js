@@ -7,8 +7,10 @@
 //   standard: lange → philipe → sohne + gerald (parallel)
 //   high:     lange → gerald (plan gate, ≤1 revision) → philipe/breguet → sohne + gerald
 // breguet implements when args.bio (never reviews). Only CRITICAL/MAJOR findings
-// trigger a fix round; MINORs are returned as deferred. Re-review is done only by
-// the reviewer(s) who blocked.
+// trigger a fix round; MINORs are returned as deferred. Re-review is done by the
+// reviewer(s) who blocked plus gerald. LITE is raised to STANDARD for > 3 files or
+// a plan without a `Risk triggers:` line; any trigger raises the tier to HIGH.
+// Every choice is returned in `decisions`; each agent's DECISIONS in `agentDecisions`.
 
 export const meta = {
   name: 'team-pipeline',
@@ -21,6 +23,43 @@ export const meta = {
     { title: 'Fix', detail: 'implementer fixes blocking findings; blocking reviewer re-checks' },
   ],
 };
+
+// Every pipeline choice (tier, retries, fallbacks, carried findings…) is logged
+// AND returned in `decisions`, so nothing is decided silently.
+const decisions = [];
+function note(msg) { decisions.push(msg); log(msg); }
+// Every agent's own DECISIONS, keyed by label — returned verbatim, never merged.
+const agentDecisions = {};
+// The DECISIONS block is the LAST line that is just the upper-case heading
+// `DECISIONS:` (optionally with markdown and an inline item), to the end of text.
+// Case-sensitive on purpose: a "## Decisions" plan section is NOT stripped.
+function splitDecisions(text) {
+  const s = String(text);
+  const re = /^[ \t]*[#*_]*[ \t]*DECISIONS:?[*_]*[ \t]*(.*)$/gm;
+  let m, last = null;
+  while ((m = re.exec(s)) !== null) last = m;
+  if (!last) return { body: s, decisions: '' };
+  return { body: s.slice(0, last.index).trim(), decisions: (last[1] + s.slice(last.index + last[0].length)).trim() };
+}
+function recordDecisions(label, result) {
+  if (result === null || result === undefined) return;
+  if (typeof result === 'object') {
+    if (Array.isArray(result.decisions) && result.decisions.length) agentDecisions[label] = result.decisions;
+    return;
+  }
+  const d = splitDecisions(result).decisions;
+  if (d) agentDecisions[label] = d;
+}
+// agent() + decision capture; a resumed label gets a '#n' key so nothing is overwritten.
+async function call(prompt, opts) {
+  const res = await agent(prompt, opts);
+  let key = opts.label, n = 1;
+  while (key in agentDecisions) key = opts.label + '#' + (++n);
+  recordDecisions(key, res);
+  return res;
+}
+// Plans are passed downstream without lange's DECISIONS block (kept in agentDecisions).
+const stripDecisions = s => splitDecisions(s).body;
 
 const VERDICT_SCHEMA = {
   type: 'object',
@@ -38,8 +77,9 @@ const VERDICT_SCHEMA = {
         required: ['severity', 'title', 'detail'],
       },
     },
+    decisions: { type: 'array', items: { type: 'string' }, description: 'Every choice you made that the brief did not dictate (scope narrowed, check skipped, assumption, anything filtered/omitted), each with its source: brief | memory <id> | earlier run | own judgment. Empty if none.' },
   },
-  required: ['verdict', 'findings'],
+  required: ['verdict', 'findings', 'decisions'],
 };
 
 // --- Validate args ---
@@ -79,20 +119,24 @@ const doneLabel = {};
 const errorOf = label => (typeof agentError === 'function' ? agentError(label) : null) || null;
 async function agentFb(prompt, opts, base) {
   base = base || opts.label;
-  const r = await agent(prompt, opts);
+  const r = await call(prompt, opts);
   if (r !== null) { doneLabel[base] = opts.label; return r; }
   if (!FALLBACK_ROLES.includes(opts.agentType)) return r;
   const why = errorOf(opts.label);
   if (!why || !BLOCK_RE.test(why)) return r;
   const fbLabel = opts.label + '-fb';
-  log('FALLBACK ' + opts.agentType + ' → ' + opts.agentType + '-fb (' + why.slice(0, 120) + ')');
-  const r2 = await agent(prompt, Object.assign({}, opts, { label: fbLabel, agentType: opts.agentType + '-fb' }));
+  note('FALLBACK ' + opts.agentType + ' → ' + opts.agentType + '-fb (' + why.slice(0, 120) + ')');
+  const r2 = await call(prompt, Object.assign({}, opts, { label: fbLabel, agentType: opts.agentType + '-fb' }));
   usedFallbacks.push({ role: opts.agentType, label: opts.label, error: why.slice(0, 300), succeeded: r2 !== null });
   if (r2 !== null) doneLabel[base] = fbLabel;
   return r2;
 }
 let tier = args.bio ? 'high' : (['lite', 'standard', 'high'].includes(args.tier) ? args.tier : 'standard');
-log('Tier: ' + tier);
+note('Tier: ' + tier);
+if (tier === 'lite' && files.length > 3) {
+  note('LITE allows ≤ 3 files; ' + files.length + ' given — raising tier lite → standard');
+  tier = 'standard';
+}
 
 const boundary =
   'You may ONLY modify files: ' + fileList +
@@ -107,10 +151,10 @@ let planSummary = null;
 let approvedGateRound = null;
 // Every return goes through here so all paths carry the same fields.
 function finish(status, extra) {
-  log('Pipeline finished: ' + status);
+  note('Pipeline finished: ' + status);
   return Object.assign({
     status, files, tier, planSummary, reviews: {}, rounds: 0, openFindings: [],
-    deferredFindings: deferred, fallbacks: usedFallbacks, gateOk: false,
+    deferredFindings: deferred, fallbacks: usedFallbacks, gateOk: false, decisions, agentDecisions,
     planGate: tier === 'high' ? 'APPROVED' : 'SKIPPED (' + tier + ')', planGateRound: approvedGateRound,
   }, extra);
 }
@@ -135,7 +179,7 @@ function hasBlockingFindings(verdict) {
 
 // --- Plan (lange ALWAYS runs) ---
 phase('Plan');
-log('Planning with lange');
+note('Planning with lange');
 const planPrompt =
   boundary + '\n\nPlan (do NOT implement) this task:\n' + task +
   '\n\nFiles in scope: ' + fileList +
@@ -144,7 +188,7 @@ const planPrompt =
     : '\n\nReturn a concise plan: ordered implementation steps, acceptance criteria, and a `Risk triggers:` line.');
 planSummary = await agentFb(planPrompt, { label: 'plan', agentType: 'lange' });
 if (planSummary === null) {
-  log('lange returned null for the initial plan; retrying once with a fresh dispatch');
+  note('lange returned null for the initial plan; retrying once with a fresh dispatch');
   planSummary = await agentFb(planPrompt, { label: 'plan-retry', agentType: 'lange' }, 'plan');
 }
 if (planSummary === null) {
@@ -155,11 +199,14 @@ if (planSummary === null) {
 }
 
 // Any risk trigger in lange's plan forces HIGH (never lowers the tier).
+// Risk line is read from the FULL plan, before lange's DECISIONS are stripped.
 const riskLine = String(planSummary).match(/Risk triggers:[*_`\s]*([^\n]*)/i);
+planSummary = stripDecisions(planSummary); // lange's DECISIONS are kept in agentDecisions
 if (!riskLine) {
-  log('Plan has no `Risk triggers:` line — keeping tier ' + tier);
+  if (tier === 'lite') tier = 'standard';
+  note('Plan has no `Risk triggers:` line — cannot confirm low risk; tier is ' + tier);
 } else if (tier !== 'high' && !/^none\b/i.test(riskLine[1].replace(/[*_`]/g, '').trim())) {
-  log('Risk triggers in plan (' + riskLine[1].trim().slice(0, 80) + ') — raising tier ' + tier + ' → high');
+  note('Risk triggers in plan (' + riskLine[1].trim().slice(0, 80) + ') — raising tier ' + tier + ' → high');
   tier = 'high';
 }
 
@@ -172,7 +219,7 @@ const planGateLens =
     ? ' This is biophysics/MD/FEP work — also scrutinize the scientific claims and protocol: force field/water model choice, ensembles, equilibration, sampling, convergence and error reporting, reproducibility.'
     : '');
 for (let gateRound = 0; tier === 'high' && gateRound <= 1; gateRound++) {
-  log('Plan gate round ' + (gateRound + 1) + ': gerald reviewing the plan');
+  note('Plan gate round ' + (gateRound + 1) + ': gerald reviewing the plan');
   const gateVerdict = await agentFb(
     boundary + '\n\nTask:\n' + task +
     '\n\nProposed plan:\n' + planSummary + '\n\n' + planGateLens +
@@ -181,52 +228,60 @@ for (let gateRound = 0; tier === 'high' && gateRound <= 1; gateRound++) {
   );
   if (gateVerdict !== null && gateVerdict.verdict === 'APPROVE' && !hasBlockingFindings(gateVerdict)) {
     approvedGateRound = gateRound + 1;
-    log('Plan gate APPROVED on round ' + approvedGateRound);
+    note('Plan gate APPROVED on round ' + approvedGateRound);
     break;
   }
   const findings = gateFindings(gateVerdict);
   if (gateRound === 1) {
-    log('Plan gate REJECTED after the revision round');
+    note('Plan gate REJECTED after the revision round');
     return finish('BLOCKED', { planGate: 'REJECTED', openFindings: findings });
   }
-  log('Plan gate round 1: ' + (gateVerdict === null ? 'null verdict' : gateVerdict.verdict) + ' — lange revises');
+  note('Plan gate round 1: ' + (gateVerdict === null ? 'null verdict' : gateVerdict.verdict) + ' — lange revises');
   const findingsText = findings.map((f, i) => (i + 1) + '. [' + f.severity + '] ' + f.title + ' — ' + f.detail).join('\n');
-  const revised = await agent(
+  const revised = await call(
     boundary + '\n\nGerald rejected the plan for this task:\n' + task +
     '\n\nYour previous plan:\n' + planSummary +
     '\n\nPlan-gate findings to address:\n' + findingsText +
     '\n\nRevise the plan (do NOT implement). Return the full revised plan.',
     { label: doneLabel.plan, resume: doneLabel.plan }
   );
-  if (revised !== null) planSummary = revised;
-  else log('lange returned null during plan revision; gerald re-reviews the unrevised plan');
+  if (revised !== null) planSummary = stripDecisions(revised);
+  else note('lange returned null during plan revision; gerald re-reviews the unrevised plan');
 }
 
 // --- Implement (philipe, or breguet when args.bio) ---
 // The implementer runs WITHOUT a gate: a gate failure would make agent() return
-// null, indistinguishable from a crash, and breaks resume bookkeeping. A
-// separate verify step (re-run after every fix) decides gateOk.
+// null, indistinguishable from a crash, so the pipeline could not tell whether to
+// resume or restart it. A separate, cheap verify step (re-run after every fix)
+// decides gateOk.
 phase('Implement');
 const implType = args.bio ? 'breguet' : 'philipe';
 let verifyN = 0;
 async function runVerify() {
   if (!verify) return true;
-  verifyN++;
-  const v = await agent(
-    boundary + '\n\nRun `' + verify + '` and report the result. Change nothing.',
-    { label: 'verify-' + verifyN, phase: 'Implement', gate: verify, disallowedTools: ['write', 'edit'] }
-  );
-  log('Verification ' + verifyN + (v === null ? ' FAILING' : ' passed'));
-  return v !== null;
+  // The gate runs the command itself; the agent does nothing (minimal effort, no
+  // write/edit tools) so the suite runs once per pass. A null result cannot tell a
+  // failing command from a provider error, so a failure is re-checked once.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    verifyN++;
+    const v = await agent(
+      'Reply with exactly: ok. Do NOT run any command or touch any file — the verification command runs automatically after you reply.',
+      { label: 'verify-' + verifyN, phase: 'Implement', gate: verify, effort: 'minimal', disallowedTools: ['write', 'edit'] }
+    );
+    if (v !== null) { note('Verification ' + verifyN + ' passed'); return true; }
+    note('Verification ' + verifyN + ' FAILING' + (attempt === 1 ? ' — re-checking once (could be a provider error)' : '') +
+      ': ' + (errorOf('verify-' + verifyN) || '').slice(0, 160));
+  }
+  return false;
 }
 // Continue the implementer that completed; start a fresh one if none did.
 let implAttempt = 1;
 async function implement(prompt) {
-  if (doneLabel.impl) return agent(prompt, { label: doneLabel.impl, resume: doneLabel.impl });
+  if (doneLabel.impl) return call(prompt, { label: doneLabel.impl, resume: doneLabel.impl });
   implAttempt++;
   return agentFb(implPrompt + '\n\n' + prompt, { label: 'impl-' + implAttempt, agentType: implType }, 'impl');
 }
-log('Implementing with ' + implType);
+note('Implementing with ' + implType);
 const implPrompt =
   boundary + '\n\nImplement this task:\n' + task +
   '\n\nPlan / acceptance criteria:\n' + planSummary +
@@ -234,7 +289,7 @@ const implPrompt =
   '\n\nReturn a short summary of what you changed and the verification result.';
 let implResult = await agentFb(implPrompt, { label: 'impl', agentType: implType });
 if (implResult === null) {
-  log(implType + ' failed (' + (errorOf('impl') || 'no error text') + ') — one fresh attempt');
+  note(implType + ' failed (' + (errorOf('impl') || 'no error text') + ') — one fresh attempt');
   implResult = await implement('A previous attempt failed before finishing; check the files and complete the task.');
 }
 if (implResult === null) {
@@ -261,7 +316,7 @@ function reviewThunks(round, names, prevOpen, suffix) {
       (verify ? '\nVerification command: `' + verify + '` (run it once).' : '') +
       '\n\n' + lens +
       (prevOpen ? scope + (prevOpen.filter(f => f.reviewer === agentType).map(f => '- [' + f.severity + '] ' + f.title + ' — ' + f.detail).join('\n') ||
-        '- (none of yours) the implementer changed code to make the failing verify command pass — check that fix, e.g. that no test or check was weakened') : '') +
+        '- (none of yours) the implementer changed code in this fix round — check that fix for correctness regressions, e.g. that no test or check was weakened') : '') +
       '\nReturn your verdict via the structured output tool.',
       { label: agentType + '-r' + round + (suffix || ''), phase: round === 1 ? 'Review' : 'Fix', agentType, schema: VERDICT_SCHEMA }
     );
@@ -274,7 +329,7 @@ async function reviewRound(round, names, prevOpen) {
   res.forEach((r, i) => { if (r !== null) got[names[i]] = r; });
   const missing = names.filter(n => !(n in got));
   if (missing.length) {
-    log('Reviewer(s) ' + missing.join(', ') + ' returned null — retrying once');
+    note('Reviewer(s) ' + missing.join(', ') + ' returned null — retrying once');
     const again = await parallel(reviewThunks(round, missing, prevOpen, '-retry'));
     again.forEach((r, i) => { if (r !== null) got[missing[i]] = r; });
   }
@@ -296,7 +351,7 @@ function openFindings(reviews) {
 }
 
 phase('Review');
-log('Reviewing with ' + REVIEWERS.join(' + '));
+note('Reviewing with ' + REVIEWERS.join(' + '));
 let reviews = await reviewRound(1, REVIEWERS);
 let open = openFindings(reviews);
 let rounds = 0;
@@ -304,14 +359,14 @@ const unreviewed = REVIEWERS.filter(n => !(n in reviews));
 if (unreviewed.length) {
   // A fix round cannot repair a missing review: stop and report it.
   open.push(pipelineFinding('Review unavailable', 'No verdict from: ' + unreviewed.join(', ')));
-  log('No verdict from ' + unreviewed.join(', ') + ' — cannot confirm quality');
+  note('No verdict from ' + unreviewed.join(', ') + ' — cannot confirm quality');
 }
 
 // --- Fix loop: at most 2 rounds (blocking findings or failing verify) ---
 while (!unreviewed.length && (open.length > 0 || !gateOk) && rounds < 2) {
   rounds++;
   phase('Fix');
-  log('Fix round ' + rounds + ': ' + open.length + ' open finding(s)' + (gateOk ? '' : ' + failing verify'));
+  note('Fix round ' + rounds + ': ' + open.length + ' open finding(s)' + (gateOk ? '' : ' + failing verify'));
   const items = open.map(f => '[' + f.severity + '] (' + f.reviewer + ') ' + f.title + ' — ' + f.detail);
   if (!gateOk) items.push('[MAJOR] (verify) `' + verify + '` is failing');
   const fixResult = await implement(
@@ -319,18 +374,18 @@ while (!unreviewed.length && (open.length > 0 || !gateOk) && rounds < 2) {
     items.map((s, i) => (i + 1) + '. ' + s).join('\n') +
     (verify ? '\n\nVerification command (MUST pass): `' + verify + '`' : '') +
     '\n\nReturn a short summary of the fixes.');
-  if (fixResult === null) log(implType + ' returned null during fix round ' + rounds);
+  if (fixResult === null) note(implType + ' returned null during fix round ' + rounds);
   gateOk = await runVerify();
   const prevOpen = open;
-  // A verify-only round still changed code: gerald must see that fix.
-  let blocking = REVIEWERS.filter(n => prevOpen.some(f => f.reviewer === n));
-  if (!blocking.length) blocking = ['gerald'];
-  log('Re-reviewing after fix round ' + rounds + ' (only: ' + blocking.join(', ') + ')');
+  // Every fix changed code: the blocking reviewer(s) re-check their findings and
+  // gerald always checks the fix for correctness regressions (in parallel).
+  const blocking = REVIEWERS.filter(n => n === 'gerald' || prevOpen.some(f => f.reviewer === n));
+  note('Re-reviewing after fix round ' + rounds + ' (only: ' + blocking.join(', ') + ')');
   const fresh = await reviewRound(rounds + 1, blocking, prevOpen);
   Object.assign(reviews, fresh);
   // A reviewer with no verdict this round cannot clear its earlier findings.
   const carried = prevOpen.filter(f => !(f.reviewer in fresh));
-  if (carried.length) log('Carried forward ' + carried.length + ' finding(s) from reviewer(s) with no verdict');
+  if (carried.length) note('Carried forward ' + carried.length + ' finding(s) from reviewer(s) with no verdict');
   open = openFindings(fresh).concat(carried);
 }
 

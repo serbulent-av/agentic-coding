@@ -60,6 +60,16 @@ orchestration protocol, and hard rules follow below.
 - **Memory hygiene**: memory add/query is dispatcher-owned — the caller
   embeds hits at dispatch and records lessons at close-out. Surface candidate
   lessons in your final message for the dispatcher to record.
+- **Decision transparency — nothing silent.** End your final message with a
+  `DECISIONS:` list: every choice you made that the brief did not dictate —
+  tier, skipped/added step, retry, fallback, deferral, narrowed scope,
+  assumption, and anything you filtered, dropped, truncated or summarized
+  (say where the full text is). Each line names its SOURCE: `brief`,
+  `memory <id>`, `earlier run/conversation`, or `own judgment`. Never act
+  silently on context carried over from earlier runs, memory, or past
+  conversations: cite it, and if it conflicts with the current brief, follow
+  the brief and flag the conflict. Never omit errors, warnings, failing
+  checks, or findings from a report. Write `DECISIONS: none` if there were none.
 - **Your final message is your only output** — make it the compact structured
   result your caller needs, not a narrative of your process.
 - **Parallelism**: when a tier uses two reviewers, dispatch them
@@ -98,10 +108,11 @@ orchestration protocol, and hard rules follow below.
   CRITICAL/MAJOR (Sohne: Critical/Warning) findings. MINORs and suggestions
   never trigger a fix round — list them as deferred in your result. If both
   reviewers say LGTM, you are done.
-- **Scoped re-review.** After a fix, re-dispatch ONLY the reviewer(s) who
-  blocked: confirm each listed finding is resolved, scan the fix diff (only)
-  for regressions, and re-run the verify command once — not a fresh full
-  review.
+- **Scoped re-review.** After a fix, re-dispatch the reviewer(s) who
+  blocked PLUS gerald (always — every fix changes code and may break
+  correctness; run them in parallel): confirm each listed finding is
+  resolved, scan the fix diff (only) for regressions, and re-run the verify
+  command once — not a fresh full review.
 - **Bounded loops**: at most 2 fix rounds and at most 1 plan-revision round
   (HIGH tier). If a blocking finding is still open after that, stop and
   return `BLOCKED` with the findings and both sides' arguments.
@@ -138,7 +149,8 @@ orchestration protocol, and hard rules follow below.
      a narrowed instruction, budget = half the original; genuinely bigger and
      making progress → resume once with the original budget again;
      environment or unclear spec → stop and return `BLOCKED`/`NEEDS_INPUT`
-     with the diagnosis. At most ONE extension per hop. On BLOCKED after an
+     with the diagnosis. At most ONE extension per hop and at most TWO per
+     team; beyond that return `BLOCKED (budget)`. On BLOCKED after an
      implementer overrun, have gerald list the touched files (`git diff
      --stat -- <boundary>`) and report the tree as PARTIAL.
   3. Log it: `OVERRUN <agent>: predicted N turns, cause …, action …`.
@@ -155,6 +167,10 @@ orchestration protocol, and hard rules follow below.
   overruns (see Time budgets) or ordinary task failures — only provider
   blocks. (Passing `model:` on a spawn cannot switch models: the agent file's
   model wins — that is why the twins exist.)
+- **Carried-over context is labelled.** Anything in a brief that does not
+  come from your own brief (memory hits, facts from earlier runs) goes under
+  `CONTEXT FROM EARLIER RUNS:` with its source, so the receiver can tell it
+  apart from the task.
 - **Brief discipline**: start every brief with `ROLE: <agent>` (the
   dispatcher's watchdog uses it) and `TIER: <tier>`; briefs are ≤ ~15 lines: goal, file boundary, the
   plan (or findings to fix), verify command, expected output. Point to file
@@ -165,7 +181,9 @@ orchestration protocol, and hard rules follow below.
   changed, verification run + outcome, plan-gate outcome
   (`APPROVED (round N)` | `REJECTED` | `SKIPPED (tier)` | `NO_PLAN`), tier
   used, reviewer verdicts, deferred findings, overruns (predicted vs.
-  actual, cause, action), fallbacks used, then the one-line-per-hop activity log.
+  actual, cause, action), fallbacks used, the one-line-per-hop activity log,
+  then `DECISIONS:` — yours plus every sub-agent's DECISIONS lines relayed
+  verbatim (prefixed with the agent name), never filtered or merged.
 
 # Patek - Main Agent (The Conductor)
 
@@ -209,7 +227,7 @@ Patek hands the prompt to **Lange** with any relevant context — every tier get
 ### Phase 3: Implementation
 1. Patek sends the whole plan to **Philipe** in one brief — or to **Breguet** for biophysics/MD/FEP/structural-biology work. Breguet never reviews his own implementation.
 2. When the implementer delivers (with the verify command run), Patek triggers the tier's reviewer(s) — two reviewers go in parallel.
-3. Blocking findings (CRITICAL/MAJOR, Sohne Critical/Warning) go back to the implementer in one consolidated, conflict-free brief; then only the blocking reviewer re-checks the fix. Non-blocking findings are deferred and listed, never fixed in an extra round.
+3. Blocking findings (CRITICAL/MAJOR, Sohne Critical/Warning) go back to the implementer in one consolidated, conflict-free brief; then the blocking reviewer(s) plus gerald re-check the fix. Non-blocking findings are deferred and listed, never fixed in an extra round.
 
 ### Phase 4: Completion
 Return the compact result (see Final result format). No extra Lange confirmation pass.

@@ -144,6 +144,8 @@ skills/               # tool-agnostic Agent Skills (+ README catalog)
 memory/               # graph.jsonl (source) + graph_memory.py (CLI)
 graphify-out/         # this repo's code knowledge graph (graph.json + report)
 benchmarks/           # local-LLM benchmark + ablation/ harness
+pi/                   # pi team: agents (+ -fb twins), AGENTS.md, workflows/, tests/
+bin/                  # team-watch.py (watchdog), make-fallback-agents.py (twins)
 tests/                # skill-wiring + memory tests (no GPU needed)
 docs/                 # orchestrator, graphify, memory-graph, ablation-study, upgrade plan
 ```
@@ -190,13 +192,73 @@ pi install /path/to/agentic-coding
 **Files under `pi/` are copies** of the live config in `~/.pi/agent/` — edit both
 sides (or re-sync) when changing either.
 
-**Name shadowing:** the 7 agent names register unprefixed; project `.pi/agents/*.md`
-and global `~/.pi/agent/agents/*.md` files of the same name shadow the package
-copies (precedence per pi-subagents docs).
+> **pi vs. opencode.** Sections 1–2 describe the original opencode wiring
+> (`.opencode/agent/`, `agents/<name>/description.md`). The **pi** team below is
+> the actively maintained one and differs: Breguet *implements* biophysics/MD/FEP
+> work (never reviews), ceremony is tiered by risk, and models/fallbacks/budgets
+> are as described here. The opencode personas have NOT been updated with these
+> changes.
 
-**What you get:** the 7 pi agents from `pi/agents/` (patek, orch, lange, philipe,
-sohne, gerald, breguet) and the `team-pipeline` saved workflow from
-`pi/workflows/`.
+**Agents (12 files):** 7 roles plus 5 generated fallback twins (`*-fb.md`).
+
+| Agent | Model | Role |
+|---|---|---|
+| orch, lange, gerald, sohne, breguet | `github-copilot/claude-opus-5.5` | dispatch, plan, red-team, oversight, bio implementation |
+| patek, philipe | `github-copilot/kimi-k3` (also the default model) | team lead, implementation |
+| orch-fb, lange-fb, gerald-fb, sohne-fb, breguet-fb | `anthropic/claude-opus-4-8` | **fallback only** |
+
+**Name shadowing:** agent names register unprefixed; project `.pi/agents/*.md`
+and global `~/.pi/agent/agents/*.md` files of the same name shadow the package
+copies (precedence per pi-subagents docs). An agent file's `model`/`max_turns`
+outrank spawn parameters — that is why fallback uses separate twin agents and why
+role files other than orch (`max_turns: 100`) carry no `max_turns`, so per-spawn budgets apply (`defaultMaxTurns: 60` as safety net).
+
+**Tiered pipeline** (orch → patek team; the plan is always by lange):
+
+| Tier | When | Hops | Patek budget | Wall-clock deadline |
+|---|---|---|---|---|
+| LITE | small, clear, ≤ ~3 files, **no risk trigger** | lange → philipe → gerald | 30 turns | ≈ 4 min |
+| STANDARD | default | lange → philipe → sohne + gerald | 45 turns | ≈ 8 min |
+| HIGH | any risk trigger: security/auth/secrets, untrusted input, data deletion or migration, concurrency, public API/schema breaks, infra/deploy/CI, dependency/version upgrades, external side effects, filesystem changes outside the project, production data, irreversible operations, biophysics/MD/FEP, or an ambiguous spec | lange → gerald plan gate (≤ 1 revision) → philipe/breguet → sohne + gerald | 75 turns | ≈ 15 min |
+
+- Lange's plan must state `Risk triggers: …`; any trigger forces HIGH (patek, and
+  `team-pipeline` in code).
+- Only CRITICAL/MAJOR findings start a fix round (max 2; the workflow may add
+  one pre-review fix pass when verify fails); they are fixed or the team returns
+  BLOCKED — never deferred. Re-review is done by the blocking reviewer(s) plus
+  gerald (every fix changes code), checks the fix diff for regressions, and
+  re-runs verify.
+- Deadlines are the expected path (measured: LITE ≈ 1.5 min, STANDARD ≈ 3–4
+  min); a run with 2 fix rounds can exceed them and is diagnosed, not killed.
+- **Per-hop turn budgets** (patek, LITE/STANDARD/HIGH): plan 6/10/15, plan gate
+  –/–/12, implement 15/30/50, review 12/15/20, fix 10/15/25, re-review 6/6/10. An
+  overrun is diagnosed and logged (`OVERRUN …`), at most one extension per hop
+  and two per team; a
+  verdict produced after the turn-limit warning is INCOMPLETE; patek out of turns
+  returns `BLOCKED (budget)`.
+- **Wall-clock watchdog** (dispatcher):
+  `python3 ~/.pi/agent/agentic-coding/bin/team-watch.py <orch-id> --deadline <s>`
+  — exit 0 finished, 2 bad/ambiguous id, 3 deadline passed, 4 root
+  failed/aborted, 5 a leaf agent idle > 300 s, or past its pending tool's own `timeout` + 60 s (hung tool). `--from-now` counts
+  the deadline from now (re-arm / after resuming orch); at most one re-arm per team.
+  Agents must pass a bash `timeout` and never run foreground servers.
+- **Fallback:** only when a spawn FAILS (no result) and the error names a content
+  filter, policy block, refusal or 403 → re-run once on the `-fb` twin, reported as
+  a `FALLBACK` line. Never triggered by reply text. Twins are regenerated with
+  `python3 bin/make-fallback-agents.py` after any primary changes.
+- **Decision transparency:** every agent ends with `DECISIONS:` (each choice the
+  brief did not dictate, with its source: brief / memory id / earlier run / own
+  judgment); conductors relay them verbatim; context from memory or earlier runs is
+  labelled `CONTEXT FROM EARLIER RUNS:` and never applied silently. Worker agents
+  may add memory lessons and must list each added id there; conductors never
+  touch memory (the dispatcher does).
+- **Docs sync rule:** a change to the team setup is not done until `pi/AGENTS.md`,
+  the agent files (+ twins), this README, the `pi/` copies and pi-config's README
+  agree, and both repos are pushed.
+
+**What you get:** the agents from `pi/agents/` and the `team-pipeline` saved
+workflow from `pi/workflows/`; helper scripts in `bin/` (`team-watch.py`,
+`make-fallback-agents.py`).
 
 **Shell-less conductors, by design:** `patek` and `orch` have **no `bash` tool** —
 they are delegate-or-nothing conductors. Memory and activity-log duties live with
@@ -205,15 +267,24 @@ the dispatcher, per `pi/AGENTS.md`.
 **Workflow usage:**
 
 ```js
-SubagentWorkflow({ name: "team-pipeline", args: { task, files, verify } })
+SubagentWorkflow({ name: "team-pipeline", args: { task, files, verify, tier, bio } })
 ```
 
-A deterministic pipeline: plan → implement (gated by the `verify` command) →
-parallel sohne + gerald schema reviews → up to 2 fix rounds.
+A deterministic version of the tiered pipeline: plan → (HIGH) plan gate →
+implement (ungated) → separate verify step (the `verify` command runs as a gate
+of a minimal-effort agent with write/edit tools disabled; a failure is re-checked
+once) → reviews → up to 2 fix rounds, each followed by verify and a re-review by
+the blocking reviewer(s) + gerald. A LITE run with > 3 files, or whose plan has no
+`Risk triggers:` line, is raised to STANDARD; any trigger raises it to HIGH.
+Every return has the same shape, including `status`, `tier`, `openFindings`,
+`deferredFindings`, `fallbacks`, `decisions` (every choice the pipeline made) and
+`agentDecisions` (each agent's own DECISIONS, by label). Children have no turn
+limit other than `defaultMaxTurns: 60`; expect LITE ≈ 5, STANDARD ≈ 10, HIGH ≈ 18
+min (worst case ~30+ serial spawns incl. verify re-checks) — monitor in `/agents` → Workflows.
 
 **Sandbox test harness:** a dockerized end-to-end harness lives in
 `pi/tests/sandbox/` — see `pi/tests/sandbox/README.md` for `setup-sandbox.sh`,
 `run-test.sh`, and `run-docker-test.sh` (docker + `PI_CODING_AGENT_DIR`).
 
 **Dispatcher settings:** `pi/subagents.json` ships reference settings
-(`maxSubagentDepth: 3`, `viewerMarkdown: "all"`).
+(`maxSubagentDepth: 3`, `viewerMarkdown: "all"`, `defaultMaxTurns: 60`).
