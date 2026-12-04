@@ -45,7 +45,7 @@ plan gate) instead of ad-hoc dispatch. Fall back to dispatching ONE `orch` per t
 the workflow is unavailable or unsuitable.
 Workflow limits differ from the orch path: `agent()` takes no turn limit, so
 every child runs under `defaultMaxTurns: 60`, and the worst case is ~30+ serial
-spawns (≈ 13 min for STANDARD). Expect LITE ≈ 5 min, STANDARD ≈ 10 min, HIGH ≈
+spawns. Expect LITE ≈ 5 min, STANDARD ≈ 10 min, HIGH ≈
 18 min; it notifies on completion — check `/agents` → Workflows if it runs past
 that, and tell the user. Its result carries `decisions` (pipeline choices) and
 `agentDecisions` (each agent's own DECISIONS) — relay both.

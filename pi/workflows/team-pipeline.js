@@ -35,7 +35,9 @@ const agentDecisions = {};
 // Case-sensitive on purpose: a "## Decisions" plan section is NOT stripped.
 function splitDecisions(text) {
   const s = String(text);
-  const re = /^[ \t]*[#*_]*[ \t]*DECISIONS:?[*_]*[ \t]*(.*)$/gm;
+  // The capture is a text group that also matches a bare heading (group = "");
+// a line without ':' (e.g. "## DECISIONS MADE") never matches.
+const re = /^[ \t]*[#*_]*[ \t]*DECISIONS:([ \t]*[*_]*[ \t]*.*)$/gm;
   let m, last = null;
   while ((m = re.exec(s)) !== null) last = m;
   if (!last) return { body: s, decisions: '' };
@@ -386,6 +388,12 @@ while (!unreviewed.length && (open.length > 0 || !gateOk) && rounds < 2) {
   // A reviewer with no verdict this round cannot clear its earlier findings.
   const carried = prevOpen.filter(f => !(f.reviewer in fresh));
   if (carried.length) note('Carried forward ' + carried.length + ' finding(s) from reviewer(s) with no verdict');
+  // A required reviewer with no verdict cannot confirm the fix: block, as round 1 does.
+  const missing = blocking.filter(n => !(n in fresh));
+  if (missing.length) {
+    carried.push(pipelineFinding('Review unavailable', 'No re-review verdict from: ' + missing.join(', ') + ' — the fix is unconfirmed'));
+    note('No re-review verdict from ' + missing.join(', ') + ' — fix is unconfirmed, blocking');
+  }
   open = openFindings(fresh).concat(carried);
 }
 

@@ -239,7 +239,7 @@ role files other than orch (`max_turns: 100`) carry no `max_turns`, so per-spawn
 - **Wall-clock watchdog** (dispatcher):
   `python3 ~/.pi/agent/agentic-coding/bin/team-watch.py <orch-id> --deadline <s>`
   — exit 0 finished, 2 bad/ambiguous id, 3 deadline passed, 4 root
-  failed/aborted, 5 a leaf agent idle > 300 s, or past its pending tool's own `timeout` + 60 s (hung tool). `--from-now` counts
+  failed/aborted, 5 a leaf agent idle past 300 s or its pending tool's own `timeout` + 60 s, whichever is larger (hung tool). `--from-now` counts
   the deadline from now (re-arm / after resuming orch); at most one re-arm per team.
   Agents must pass a bash `timeout` and never run foreground servers.
 - **Fallback:** only when a spawn FAILS (no result) and the error names a content
