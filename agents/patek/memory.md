@@ -2,4 +2,22 @@
 
 # Patek - Memory
 
-_No memories recorded yet._
+## Lessons
+
+- `lesson:patek:6815717a` Parser/validation errors on config files should report line number + reason but NOT echo raw line content (secret leak via logs); test with exact-message asserts so leaks fail tests. Also add commented-out 'KEY=VALUE' lines, tab whitespace, and single-quote/double-double-quote cases to fixtures — reviewers' mutation tests showed naive fixtures miss those regressions.
+- `lesson:patek:2acfb838` When the acceptance bar is 'every behavior covered by a test', ask Gerald to mutation-probe the tests in a scratch copy outside the repo: it found that passing tests would also pass on wrong implementations, e.g. edge-apostrophe stripping and stopwords filtered after the top-n slice. Concrete mutants are far stronger evidence than a coverage checklist.
+- `lesson:patek:03825b0e` When CSVs describe the same entity set (selection/folding/final/order), load ONE table with flag columns plus a view for derived lists instead of per-file tables; verify 1:1 join and value conflicts before loading. bq CLI-only loaders (no python bq lib) work fine.
+- `lesson:patek:f286043b` Conductor agents (patek/orch) must not have bash in their tools list — with a shell they self-execute instead of delegating; deterministic enforcement beats persona rules. Evidence claims about session transcripts must be verified against actual toolCalls.
+- `lesson:patek:79941097` pi headless sandbox testing: PI_CODING_AGENT_DIR fully isolates pi config/sessions without Docker; session files live at <agent-dir>/sessions/<cwd-slug>/*.jsonl with sub-agent sessions marked by a parentSession header; toolCalls nest in message.content[]. Runner must wipe sandbox sessions pre-run or verifier PASSes on stale delegation evidence. pi 1.6.0 has no --no-session-lookup flag — plain 'pi -p' is the headless form.
+
+## Patterns
+
+- `pattern:patek:540e3ec1` When testing stateful decorators (retry/backoff, rate-limit, caching), require a test that calls the SAME wrapped function multiple times and asserts per-call state resets; tests that only decorate fresh functions let a 'state hoisted into closure' regression pass. Ask the red-team for mutation probes to confirm.
+
+## Gotchas
+
+- `gotcha:patek:d0f568c9` Plain-assert test scripts (python3 test_x.py, no pytest) silently pass under python -O since asserts are stripped; also require try/except/else for 'raises' checks so missing exceptions fail. Reviewers will flag -O; defer when spec mandates plain asserts.
+- `gotcha:patek:281a66bf` SubagentWorkflow scripts CANNOT pass 'node --check' as .mjs when they return a value: the engine wraps the body in (async () => {...})() (worker-source.js:963) and uses the wrapper's return, so top-level return is required by the runtime but illegal in ESM. All upstream examples in pi-subagents/examples/workflows fail the same check. Validate with node --check as .js (script goal) or a stubbed-globals harness instead.
+- `gotcha:patek:6e4f2380` Nested resume requires the agent ID returned by the spawn, not a handle like philipe-1.
+- `gotcha:patek:9f600525` pi-subagents: an agent's frontmatter max_turns overrides the per-spawn max_turns param; leave it out of role agents so conductors' predicted budgets apply (subagents.json defaultMaxTurns is the safety net).
+- `gotcha:patek:ababb59d` pi-subagents: an agent file's model: outranks the spawn-time model param, so per-call model fallback is impossible; use generated <role>-fb twin agents (make-fallback-agents.py) on the fallback model.
